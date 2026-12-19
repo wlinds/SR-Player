@@ -326,9 +326,12 @@ jobs:
 
           **Note:** Windows may show a security warning for unsigned software. Click "More info" → "Run anyway".
 
-          ### What's New in v0.7.3
+          ### What's New in v0.7.4
 
-          **Fixes:**
+          **New:**
+          - Remember window size and position between sessions
+
+          **Fixes in v0.7.3:**
           - Fix live channels other than P1 playing no sound
           - Show all Sveriges Radio channels instead of only the first 10
           - Show an error when a channel has no audio instead of playing silence

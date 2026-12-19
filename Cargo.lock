@@ -5001,7 +5001,7 @@ dependencies = [
 
 [[package]]
 name = "sr-player"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "bytes",
