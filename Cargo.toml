@@ -5,7 +5,8 @@ version = "0.7.3"
 edition = "2021"
 
 [dependencies]
-slint = "1.14"
+# unstable-winit-030 gives access to the list of monitors. It may change in minor releases, hence the ~
+slint = { version = "~1.14", features = ["unstable-winit-030"] }
 # Rodio for audio output (sink/device management)
 # Keep symphonia-aac for M2 StreamingPlayer, add direct symphonia for M3
 rodio = { version = "0.19", features = ["symphonia-aac", "minimp3"] }

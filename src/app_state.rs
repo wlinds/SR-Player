@@ -10,7 +10,7 @@ use crate::core::favorites::Favorites;
 use crate::core::file_player_send_safe::SendSafeFilePlayer;
 use crate::core::gapless_send_safe::SendSafeGaplessPlayer;
 use crate::core::models::{ActivePlayer, Program};
-use crate::core::settings::Settings;
+use crate::core::settings::{Settings, WindowGeometry};
 use crate::localization::Language;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -221,6 +221,21 @@ impl AppState {
     pub fn set_keep_channels_alive(&self, enabled: bool) {
         if let Ok(mut settings) = self.settings.lock() {
             settings.keep_channels_alive = enabled;
+            if let Err(e) = settings.save() {
+                eprintln!("Failed to save settings: {}", e);
+            }
+        }
+    }
+
+    /// Get the window size and position from the last session
+    pub fn get_window_geometry(&self) -> Option<WindowGeometry> {
+        self.settings.lock().ok().and_then(|s| s.window)
+    }
+
+    /// Save the window size and position
+    pub fn set_window_geometry(&self, geometry: WindowGeometry) {
+        if let Ok(mut settings) = self.settings.lock() {
+            settings.window = Some(geometry);
             if let Err(e) = settings.save() {
                 eprintln!("Failed to save settings: {}", e);
             }
