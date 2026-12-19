@@ -108,7 +108,11 @@ impl ChannelPool {
 
         // Create new player with shared HTTP client for connection pooling
         let player = SendSafeGaplessPlayer::new_with_client(Some(self.http_client.clone()))?;
-        player.start_stream(url.clone()).await?;
+        if let Err(e) = player.start_stream(url.clone()).await {
+            // The previous channel is already muted, so nothing is playing now
+            *current = None;
+            return Err(e);
+        }
         player.set_volume(1.0); // This will be the active channel
 
         channels.insert(

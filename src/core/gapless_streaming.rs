@@ -299,11 +299,15 @@ impl GaplessPlayer {
             .store(self.current_generation, Ordering::SeqCst);
         let generation = self.current_generation;
 
+        // Connect before spawning anything, so the caller finds out if there is no audio
+        let connection = Self::connect_with_retry(&self.http_client, &url).await?;
+
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (data_tx, data_rx) = crossbeam_channel::unbounded::<Bytes>();
         self.command_tx = Some(command_tx);
 
-        self.download_handle = Some(self.spawn_download_task(url, generation, command_rx, data_tx));
+        self.download_handle =
+            Some(self.spawn_download_task(url, connection, generation, command_rx, data_tx));
         self.decoder_handle = Some(self.spawn_decoder_task(generation, data_rx));
 
         Ok(())
@@ -312,6 +316,7 @@ impl GaplessPlayer {
     fn spawn_download_task(
         &self,
         url: String,
+        (response, is_finite): (reqwest::Response, bool),
         generation: u64,
         mut command_rx: mpsc::UnboundedReceiver<StreamCommand>,
         data_tx: crossbeam_channel::Sender<Bytes>,
@@ -327,10 +332,6 @@ impl GaplessPlayer {
             if gen_check.load(Ordering::SeqCst) != generation {
                 return;
             }
-
-            let Some((response, is_finite)) = Self::connect_with_retry(&client, &url).await else {
-                return;
-            };
 
             // Buffer initial data and start streaming with a fresh decoder channel
             let Some((mut response, mut data_tx, mut bytes_downloaded)) =
@@ -385,9 +386,12 @@ impl GaplessPlayer {
                             delay.as_secs()
                         );
                         tokio::time::sleep(delay).await;
-                        let Some((new_resp, _)) = Self::connect_with_retry(&client, &url).await
-                        else {
-                            break;
+                        let new_resp = match Self::connect_with_retry(&client, &url).await {
+                            Ok((resp, _)) => resp,
+                            Err(e) => {
+                                error!("Reconnect failed: {:#}", e);
+                                break;
+                            }
                         };
 
                         // On reconnect, create a fresh data channel and decoder.
@@ -483,8 +487,13 @@ impl GaplessPlayer {
                     initial_buffer.extend_from_slice(&chunk);
                 }
                 _ => {
-                    let (new_resp, _) = Self::connect_with_retry(client, url).await?;
-                    response = new_resp;
+                    response = match Self::connect_with_retry(client, url).await {
+                        Ok((resp, _)) => resp,
+                        Err(e) => {
+                            error!("Reconnect failed while buffering: {:#}", e);
+                            return None;
+                        }
+                    };
                     // Reset buffer on reconnect during initial buffering -- partial data
                     // from the old connection won't form valid AAC frames with new data
                     initial_buffer.clear();
@@ -507,22 +516,54 @@ impl GaplessPlayer {
     async fn connect_with_retry(
         client: &reqwest::Client,
         url: &str,
-    ) -> Option<(reqwest::Response, bool)> {
-        for attempt in 1..=3 {
-            match tokio::time::timeout(Duration::from_secs(5), client.get(url).send()).await {
-                Ok(Ok(resp)) => {
-                    let is_finite = resp.content_length().is_some();
-                    return Some((resp, is_finite));
-                }
-                _ => {
-                    if attempt < 3 {
-                        tokio::time::sleep(Duration::from_millis(500 * attempt as u64)).await;
+    ) -> Result<(reqwest::Response, bool)> {
+        let mut attempt = 1;
+        loop {
+            let error =
+                match tokio::time::timeout(Duration::from_secs(5), client.get(url).send()).await {
+                    Ok(Ok(resp)) if !resp.status().is_server_error() => {
+                        // Retrying won't help if the server answers with something else than audio
+                        Self::ensure_audio(&resp)?;
+                        let is_finite = resp.content_length().is_some();
+                        return Ok((resp, is_finite));
                     }
-                }
+                    Ok(Ok(resp)) => anyhow::anyhow!("Server error: {}", resp.status()),
+                    Ok(Err(e)) => e.into(),
+                    Err(_) => anyhow::anyhow!("Connection timed out"),
+                };
+            if attempt == 3 {
+                return Err(error.context(format!("Failed to connect to {} after 3 tries", url)));
             }
+            tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
+            attempt += 1;
         }
-        error!("Failed to connect after 3 retries");
-        None
+    }
+
+    /// SR answers dead stream links with an HTML page and status 200, so check both
+    /// the status and the content type before handing the data to the decoder.
+    fn ensure_audio(response: &reqwest::Response) -> Result<()> {
+        let status = response.status();
+        if !status.is_success() {
+            anyhow::bail!("{} returned {}", response.url(), status);
+        }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        // Some servers send no type, or a generic one, for audio files
+        let may_be_audio = content_type.is_empty()
+            || content_type.starts_with("audio/")
+            || content_type.starts_with("application/octet-stream");
+        if !may_be_audio {
+            anyhow::bail!(
+                "{} returned {} instead of audio",
+                response.url(),
+                content_type
+            );
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -702,5 +743,103 @@ impl GaplessPlayer {
     }
     pub async fn set_at_live_edge(&self, at_live: bool) {
         *self.is_at_live_edge.lock().await = at_live;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// Serve one canned HTTP response on localhost and return its URL
+    fn serve_once(status: &'static str, content_type: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/stream", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.read(&mut [0u8; 1024]);
+            let _ = write!(
+                socket,
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata"
+            );
+        });
+        url
+    }
+
+    async fn connect(status: &'static str, content_type: &'static str) -> Result<()> {
+        let url = serve_once(status, content_type);
+        GaplessPlayer::connect_with_retry(&reqwest::Client::new(), &url)
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn accepts_audio() {
+        assert!(connect("200 OK", "audio/aac").await.is_ok());
+        assert!(connect("200 OK", "audio/mpeg").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn rejects_html_page_and_missing_stream() {
+        let error = connect("200 OK", "text/html; charset=utf-8")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("instead of audio"));
+        assert!(connect("404 Not Found", "audio/aac").await.is_err());
+    }
+
+    /// Decodes a few seconds from every channel we have an address for.
+    /// Run with: cargo test -- --ignored live_channels_decode
+    #[tokio::test]
+    #[ignore]
+    async fn live_channels_decode_to_sound() {
+        let channels = tokio::task::spawn_blocking(|| {
+            crate::core::api::SrApiClient::new()
+                .unwrap()
+                .get_channels()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+
+        let checks = channels
+            .into_iter()
+            .filter(|channel| channel.channel_type != "Extrakanaler")
+            .map(|channel| async move {
+                let url = crate::core::live_streams::stream_url(&channel);
+                let result = decode_start(&url).await;
+                (channel.name, url, result)
+            });
+        let results = futures_util::future::join_all(checks).await;
+
+        let mut failures = 0;
+        for (name, url, result) in &results {
+            match result {
+                Ok(info) => println!("OK   {name}: {url} ({info})"),
+                Err(e) => {
+                    failures += 1;
+                    println!("FAIL {name}: {url}: {e:#}");
+                }
+            }
+        }
+        assert!(results.len() > 30, "only {} channels", results.len());
+        assert_eq!(failures, 0);
+    }
+
+    async fn decode_start(url: &str) -> Result<String> {
+        let (mut response, _) =
+            GaplessPlayer::connect_with_retry(&reqwest::Client::new(), url).await?;
+        let mut data = Vec::new();
+        while data.len() < 100_000 {
+            let chunk = tokio::time::timeout(Duration::from_secs(10), response.chunk()).await??;
+            data.extend_from_slice(&chunk.context("Stream ended")?);
+        }
+        let source = SymphoniaSource::new(Box::new(std::io::Cursor::new(data)))?;
+        let (rate, channels) = (source.sample_rate, source.channels);
+        let samples: Vec<i16> = source.collect();
+        let seconds = samples.len() as f32 / rate as f32 / channels as f32;
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        anyhow::ensure!(seconds > 1.0, "only {seconds:.1}s decoded");
+        Ok(format!("{rate} Hz, {seconds:.1}s, peak {peak}"))
     }
 }

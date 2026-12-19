@@ -29,6 +29,7 @@ pub mod file_player;
 pub mod file_player_send_safe;
 pub mod gapless_send_safe;
 pub mod gapless_streaming;
+pub mod live_streams;
 pub mod models;
 pub mod podcast;
 pub mod seek_handler;
