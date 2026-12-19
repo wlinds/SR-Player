@@ -23,6 +23,7 @@ mod callbacks;
 mod core;
 mod localization;
 mod translations;
+mod window_state;
 
 // Use statements
 use app_state::AppState;
@@ -252,6 +253,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ========================================================================
     // STEP 6: RUN THE APPLICATION
     // ========================================================================
+
+    let _window_tracker = window_state::restore_and_track(&ui, &app_state);
 
     println!("Starting UI event loop...");
     println!("\nSR Player is running!");

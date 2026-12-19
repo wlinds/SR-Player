@@ -8,6 +8,22 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+/// Top left corner of the window. See window_state.rs for the units.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub width: f32,
+    pub height: f32,
+    pub position: Option<WindowPosition>,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
 /// Data structure for storing user settings
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -15,6 +31,9 @@ pub struct Settings {
     /// Keep background channels streaming for instant switching (uses more bandwidth)
     #[serde(default = "default_true")]
     pub keep_channels_alive: bool,
+    /// Window size and position from the last session
+    #[serde(default)]
+    pub window: Option<WindowGeometry>,
 }
 
 fn default_true() -> bool {
@@ -26,6 +45,7 @@ impl Default for Settings {
         Self {
             language: Language::default(), // Swedish
             keep_channels_alive: true,
+            window: None,
         }
     }
 }
@@ -91,5 +111,22 @@ impl Settings {
 
         println!("Saved settings to {:?}", path);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_settings_saved_before_window_was_added() {
+        let old = serde_json::to_string(&serde_json::json!({
+            "language": Language::English,
+            "keep_channels_alive": false
+        }))
+        .unwrap();
+        let settings: Settings = serde_json::from_str(&old).unwrap();
+        assert!(!settings.keep_channels_alive);
+        assert_eq!(settings.window, None);
     }
 }
