@@ -121,7 +121,7 @@ fn initialize_channels(
             i32::try_from(channel.id).ok().map(|id| ChannelItem {
                 id,
                 name: channel.name.clone().into(),
-                stream_url: channel.live_audio.url.clone().into(),
+                stream_url: core::live_streams::stream_url(channel).into(),
                 is_favorite: favorites.is_channel_favorite(id),
             })
         })

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub struct ChannelsResponse {
     pub channels: Vec<Channel>,
     pub copyright: String,
-    pub pagination: Pagination,
+    pub pagination: Option<Pagination>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,11 +25,11 @@ pub struct Channel {
     #[serde(rename = "liveaudio")]
     pub live_audio: LiveAudio,
     #[serde(rename = "scheduleurl")]
-    pub schedule_url: String,
+    pub schedule_url: Option<String>,
     #[serde(rename = "channeltype")]
     pub channel_type: String,
     #[serde(rename = "xmltvid")]
-    pub xmltv_id: String,
+    pub xmltv_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

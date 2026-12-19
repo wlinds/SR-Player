@@ -304,11 +304,16 @@ fn setup_channel_selection(
                     });
                 }
                 Err(e) => {
-                    eprintln!("Failed to switch channel: {}", e);
+                    eprintln!("Failed to switch channel: {:#}", e);
+                    if state_inner.get_current_channel_id() != Some(channel_id) {
+                        return; // The user has already picked something else
+                    }
+                    state_inner.set_active_player(ActivePlayer::None);
                     let language = state_inner.get_language();
                     let failed_text = crate::translations::translate("Connection failed", language);
                     let ui_weak_for_clear = ui_weak_clone.clone();
                     let _ = ui_weak_clone.upgrade_in_event_loop(move |ui| {
+                        ui.set_is_playing(false);
                         ui.set_is_loading(false);
                         ui.set_connection_status(failed_text.into());
 

@@ -326,12 +326,12 @@ jobs:
 
           **Note:** Windows may show a security warning for unsigned software. Click "More info" → "Run anyway".
 
-          ### What's New in v0.7.2
+          ### What's New in v0.7.3
 
           **Fixes:**
-          - Fix live stream dropping every ~10 seconds due to reqwest total response timeout
-          - Add exponential backoff for stream reconnects with smart reset logic
-          - Check for updates via GitHub Releases API
+          - Fix live channels other than P1 playing no sound
+          - Show all Sveriges Radio channels instead of only the first 10
+          - Show an error when a channel has no audio instead of playing silence
 
           **Previous Features:**
           - Favorites tab for quick access to your favorite channels and podcasts

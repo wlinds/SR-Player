@@ -72,7 +72,7 @@ impl SrApiClient {
 
     pub fn get_channels(&self) -> Result<Vec<Channel>> {
         let url = format!(
-            "{}/channels?liveaudiotemplateid=5&audioquality=hi&format=json",
+            "{}/channels?liveaudiotemplateid=5&audioquality=hi&format=json&pagination=false",
             SR_API_BASE
         );
         debug!("Fetching channels from: {}", url);
