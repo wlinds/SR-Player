@@ -106,8 +106,7 @@ jobs:
 
     - name: Notarize macOS app
       if: matrix.os == 'macos-latest'
-      continue-on-error: true
-      timeout-minutes: 30
+      timeout-minutes: 40
       env:
         APPLE_ID: ${{ secrets.APPLE_ID }}
         APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
@@ -186,7 +185,15 @@ jobs:
             echo "$INFO_OUTPUT"
           fi
 
-          STATUS=$(echo "$INFO_OUTPUT" | grep "status:" | awk '{print $2}')
+          # Keep the whole value, since "In Progress" has a space in it
+          STATUS=$(echo "$INFO_OUTPUT" | sed -n 's/^ *status: *//p' | head -n1)
+
+          if [ -z "$STATUS" ]; then
+            echo "Could not read status, retrying..."
+            echo "$INFO_OUTPUT"
+            STATUS="In Progress"
+            continue
+          fi
 
           if [ "$STATUS" = "Accepted" ]; then
             echo "Notarization completed successfully"
@@ -208,7 +215,11 @@ jobs:
 
         if [ $ELAPSED -ge $MAX_WAIT_SECONDS ] && [ "$STATUS" = "In Progress" ]; then
           echo "Notarization timed out after ${MAX_WAIT_SECONDS}s"
-          echo "WARNING: App is code-signed but not notarized. Users will need to use 'Open Anyway' in System Settings."
+          exit 1
+        fi
+
+        if [ "$STATUS" != "Accepted" ]; then
+          echo "Notarization ended with unexpected status: $STATUS"
           exit 1
         fi
 
